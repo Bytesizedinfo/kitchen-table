@@ -16,7 +16,7 @@ export class World {
     this.t = 0;
     this.acc = 0;
     this.Tamb = pv('Tamb');
-    this.burners = [new Burner(0), new Burner(1)];
+    this.burners = [new Burner(0, opts.hob), new Burner(1, opts.hob)];
     this.pan = new Pan(this.burners[0]);
     this.pot = new Pot(this.burners[1]);
     this.toaster = new Toaster();
@@ -154,8 +154,8 @@ export class World {
     }
     else if (sup === 'oven') {
       // oven air and walls at the oven's temperature, and the tray under the food too
-      const ov = this.oven, h = pv(ov.steam ? 'h_steam' : ov.fan ? 'h_oven_fan' : 'h_oven_still');
-      e.air = { h, T: ov.T, Trad: ov.T, eps: pv('eps_food'), w: ov.steam ? 1 : air.w };
+      const ov = this.oven, h = pv(ov.fan ? 'h_oven_fan' : 'h_oven_still');
+      e.air = { h, T: ov.T, Trad: ov.T, eps: pv('eps_food'), w: ov.airW(air.w) };
       e.ins = { h, T: ov.T };
     }
     else if (sup === 'fridge' || sup === 'freezer') {

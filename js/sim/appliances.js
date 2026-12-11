@@ -1,17 +1,26 @@
 // Burners, a cast-iron pan and a pot of water, as lumped thermal masses.
 import { pv } from './params.js';
-import { evapDrive, wair } from './heat.js';
+import { evapDrive, wair, wsat } from './heat.js';
 import { LAYOUT, BURNER_TOP } from './layout.js';
 
 const SIG = 5.670374e-8;
 
+/** Hobs we have specs for: input power at settings 1 and 10, an optional booster, and how much of
+ *  it reaches the pan. Induction steps are taken as linear in power (assumed). */
+export const HOBS = {
+  gas: { min: 'burner_min', max: 'burner_max', eff: 'gas_eff' },
+  miele_km7678fl: { min: null, max: 'miele_area_w', boost: 'miele_twinbooster_w', eff: 'induction_eff' },
+};
+
 export class Burner {
-  constructor(i) { this.i = i; this.setting = 0; this.x = LAYOUT.burners[i].x; this.z = LAYOUT.burners[i].z; }
-  /** Heat delivered to the vessel (W). Gas valve output roughly linear between simmer and max. */
+  constructor(i, hob = 'gas') { this.i = i; this.hob = hob; this.setting = 0; this.boost = false; this.x = LAYOUT.burners[i].x; this.z = LAYOUT.burners[i].z; }
+  /** Heat delivered to the vessel (W). Output roughly linear between the lowest setting and max. */
   power() {
+    const h = HOBS[this.hob];
+    if (this.boost && h.boost) return pv(h.boost) * pv(h.eff);
     if (this.setting <= 0) return 0;
-    const s = Math.min(10, this.setting) / 10;
-    return (pv('burner_min') + (pv('burner_max') - pv('burner_min')) * s) * pv('gas_eff');
+    const s = Math.min(10, this.setting) / 10, max = pv(h.max), min = h.min ? pv(h.min) : max / 10;
+    return (h.min ? min + (max - min) * s : max * s) * pv(h.eff);
   }
 }
 
@@ -98,19 +107,45 @@ export class Pot {
 
 /** Two-slot pop-up toaster: nichrome elements on both sides of each slot radiate onto the bread. */
 /** An oven: air and walls warm towards the set temperature at a steady rate (or start there,
- *  preheated). A fan stirs the air; steam fills it with steam at up to 100 °C. Not drawn yet:
- *  pieces go in with world.place(p, 'oven'). */
+ *  preheated). A fan stirs the air. humidity (0–1) is the steam share of the oven air by mass, as a
+ *  combi or steam oven sets it; below 100 °C it is capped at saturation. Not drawn yet: pieces go in
+ *  with world.place(p, 'oven'). */
+/** Ovens we have specs for. rate names a params.js warm-up rate (null: generic oven_heat_rate). */
+export const OVENS = {
+  // wide enough for any domestic oven (assumed)
+  generic: { minT: 30, maxT: 290, steam: true, modes: {
+    conventional: { fan: false, rate: null }, fan: { fan: true, rate: null } } },
+  // Bosch HBA63S451A (Serie 6 built-in). No spec sheet found: generic warm-up rate; 30–275 °C is
+  // the usual Serie 6 range, assumed.
+  bosch_hba63s451a: { minT: 30, maxT: 275, steam: false, modes: {
+    conventional: { fan: false, rate: null }, hotair_3d: { fan: true, rate: null } } },
+  // Anova Precision Oven 2.0: 25–250 °C, steam 0–100 %, rear fan always runs (Anova manual).
+  anova_apo2: { minT: 25, maxT: 250, steam: true, modes: {
+    bake: { fan: true, rate: 'apo2_rate_bake' }, convection: { fan: true, rate: 'apo2_rate_rear' },
+    air_fry: { fan: true, rate: 'apo2_rate_airfry' } } },
+};
+
 export class Oven {
-  constructor() { this.kind = 'oven'; this.on = false; this.setT = 0; this.fan = false; this.steam = false; this.T = pv('Tamb'); }
-  start(setT, { preheated = false, fan = false, steam = false } = {}) {
-    this.on = true; this.fan = fan; this.steam = steam; this.setT = steam ? Math.min(setT, 100) : setT;
+  constructor() { this.kind = 'oven'; this.on = false; this.setT = 0; this.fan = false; this.humidity = 0; this.T = pv('Tamb'); }
+  /** opts.model and opts.mode pick a row of OVENS, which sets fan, warm-up rate and limits;
+   *  explicit fan/rate options override it. */
+  start(setT, { preheated = false, fan, humidity = 0, rate, model = 'generic', mode = fan ? 'fan' : 'conventional' } = {}) {
+    const spec = OVENS[model]?.modes[mode];
+    if (!spec) throw new Error(`no oven mode ${model}/${mode}`);
+    const lim = OVENS[model];
+    if (humidity > 0 && !lim.steam) throw new Error(`${model} has no steam`);
+    this.on = true; this.model = model; this.mode = mode;
+    this.fan = fan ?? spec.fan; this.rate = rate ?? (spec.rate ? pv(spec.rate) : null);
+    this.humidity = humidity; this.setT = Math.min(lim.maxT, Math.max(lim.minT, setT));
     if (preheated) this.T = this.setT;
   }
   stop() { this.on = false; }
   level() { return 0; }
+  /** Vapour mass fraction of the oven air, given the room air's. */
+  airW(wRoom) { return Math.max(wRoom, Math.min(this.humidity, wsat(Math.min(this.T, 100)))); }
   step(dt, Tamb) {
     // switched off, it is opened to the room (cooling down with the door shut is not modelled)
-    this.T = this.on ? Math.min(this.setT, this.T + pv('oven_heat_rate') * dt) : Tamb;
+    this.T = this.on ? Math.min(this.setT, this.T + (this.rate ?? pv('oven_heat_rate')) * dt) : Tamb;
   }
 }
 

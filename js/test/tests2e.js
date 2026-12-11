@@ -59,12 +59,53 @@ export const TESTS_2E = [
     name: 'steam_oven_cooks_fast_without_browning', tag: 'P',
     run() {
       // condensing steam: the surface stays wet at no more than 100 °C, so it cannot brown
-      const W = new World(); W.oven.start(100, { steam: true, preheated: true });
+      const W = new World(); W.oven.start(100, { humidity: 1, preheated: true });
       const p = W.add('salmon', { mass: 0.1135, thickness: 0.025 }); W.place(p, 'oven');
       let maxSurf = 0;
       for (let t = 0; t < 900; t++) { W.tick(1); maxSurf = Math.max(maxSurf, p.surfaceT()); }
       const brown = p.skinMean(p.grid.brown);
       return { pass: brown < 0.01 && maxSurf <= 100.5 && p.coreT() > 80, info: { core: r2(p.coreT(), 1), surface_max: r2(maxSurf, 1), browning: r2(brown, 3) } };
+    },
+  },
+  {
+    name: 'apo2_preheats_at_rtings_speeds', tag: 'P',
+    run() {
+      const mins = (mode, T) => {
+        const W = new World(); W.oven.start(T, { model: 'anova_apo2', mode });
+        let t = 0; while (W.oven.T < T && t < 3600) { W.tick(1); t++; }
+        return t / 60;
+      };
+      const bake = mins('bake', 175), conv = mins('convection', 225), fry = mins('air_fry', 225);
+      const near = (x, want) => Math.abs(x - want) < 1;
+      return { pass: near(bake, 9.45) && near(conv, 10) && near(fry, 19),
+        info: { bake_175: r2(bake, 1), convection_225: r2(conv, 1), air_fry_225: r2(fry, 1), sourced: '9.45 / ~10 / ~19 min (RTINGS)' } };
+    },
+  },
+  {
+    name: 'steam_assist_speeds_a_200C_oven', tag: 'P',
+    run() {
+      // below the dew point (~80 °C at 50 % steam) vapour condenses on the cold fish and gives up its latent heat
+      const core = (humidity) => {
+        const W = new World(); W.oven.start(200, { model: 'anova_apo2', mode: 'convection', humidity, preheated: true });
+        const p = W.add('salmon', { mass: 0.1135, thickness: 0.025 }); W.place(p, 'oven');
+        for (let t = 0; t < 300; t++) W.tick(1);
+        return p.coreT();
+      };
+      const dry = core(0), wet = core(0.5);
+      return { pass: wet - dry > 3, info: { dry_core_5min: r2(dry, 1), steam50_core_5min: r2(wet, 1) } };
+    },
+  },
+  {
+    name: 'miele_induction_boils_water_faster_than_gas', tag: 'P',
+    run() {
+      // same pot of water, full power: gas 3.5 kW at 40 %, induction 2.6 kW at 84 %, TwinBooster 3.65 kW
+      const boil = (hob, boost) => {
+        const W = new World({ hob }); W.burners[1].setting = 10; W.burners[1].boost = boost;
+        let t = 0; while (W.pot.T < 99.5 && t < 7200) { W.tick(1); t++; }
+        return t / 60;
+      };
+      const gas = boil('gas', false), ind = boil('miele_km7678fl', false), twin = boil('miele_km7678fl', true);
+      return { pass: twin < ind && ind < gas && gas / ind > 1.3, info: { gas_min: r2(gas, 1), induction_min: r2(ind, 1), twinbooster_min: r2(twin, 1) } };
     },
   },
 ];

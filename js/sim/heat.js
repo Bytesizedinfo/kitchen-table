@@ -30,6 +30,12 @@ export function evapDrive(Ts, winf) {
   if (ws <= winf) return 0;
   return Math.log(1 + (ws - winf) / Math.max(1e-6, 1 - ws));
 }
+/** As evapDrive, but negative below the dew point: vapour then condenses onto the surface. B is kept
+ *  above −0.9 so pure steam stays finite (its condensation is then limited by conduction inward). */
+export function massDrive(Ts, winf) {
+  const ws = wsat(Ts);
+  return Math.log(1 + Math.max(-0.9, (ws - winf) / Math.max(1e-6, 1 - ws)));
+}
 
 function scratch(g) {
   if (!g._C || g._C.length !== g.N) {
@@ -197,7 +203,9 @@ function skinStep(piece, env, dt, out) {
     const HT = hc * Acon * con.T + air.h * Aair * air.T + wat.h * Awat * wat.T + ins.h * Ains * ins.T + oil.h * Aoil * oil.T;
     const rA = air.eps * sig * Aair;
     const submerged = Awat > 0;
-    const psi = moist && !submerged ? wetRatio * evapF : 0;
+    // below the dew point steam condenses on any surface, wet or dry
+    const condensing = moist && !submerged && wsat(g.Ts[s]) < winf;
+    const psi = moist && !submerged ? (condensing ? 1 : wetRatio * evapF) : 0;
     const dryness = submerged ? 0 : 1 - wetRatio * evapF; // a casing browns even while the meat under it is wet
     const hm = (air.h * Aair) / CP_AIR;
     let Ts = g.Ts[s], E = 0;
@@ -229,10 +237,10 @@ function skinStep(piece, env, dt, out) {
       if (Ts <= lo) Ts = lo + 0.05;
       for (let it = 0; it < 12; it++) {
         const tk = Ts + 273.15, tk3 = tk * tk * tk;
-        const dr = evapDrive(Ts, winf);
+        const dr = massDrive(Ts, winf);
         const fv = Gc * (Tc - Ts) + HT - H * Ts + rA * (TradK4 - tk3 * tk) - k1 * dr;
         if (fv > 0) lo = Ts; else hi = Ts;
-        const dd = (evapDrive(Ts + 0.02, winf) - dr) / 0.02;
+        const dd = (massDrive(Ts + 0.02, winf) - dr) / 0.02;
         const der = -(Gc + H + 4 * rA * tk3 + k1 * dd);
         let nt = Ts - fv / der;
         if (!(nt > lo && nt < hi)) nt = 0.5 * (lo + hi);
@@ -240,7 +248,7 @@ function skinStep(piece, env, dt, out) {
         Ts = nt;
         if (ch < 0.005 && ch > -0.005) break;
       }
-      E = psi * hm * evapDrive(Ts, winf);
+      E = psi * hm * massDrive(Ts, winf);
       if (E * dt > availW) {
         E = availW / dt;
         const target = Lv * E;
@@ -276,6 +284,7 @@ function skinStep(piece, env, dt, out) {
     // remove evaporated water: film first, then skin water (part of the cell water)
     g.evap[s] = E;
     let m = E * dt;
+    if (m < 0) g.film[s] = film - m; // condensate forms a film
     if (m > 0) {
       const f = film < m ? film : m; g.film[s] = film - f; m -= f;
       if (m > 0) { const w = g.skw[s] < m ? g.skw[s] : m; g.skw[s] -= w; mw[c] -= w; }
