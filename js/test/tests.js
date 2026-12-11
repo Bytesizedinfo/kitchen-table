@@ -16,6 +16,7 @@ import { TESTS_2A } from './tests2a.js';
 import { TESTS_2B } from './tests2b.js';
 import { TESTS_2C } from './tests2c.js';
 import { TESTS_2D } from './tests2d.js';
+import { TESTS_2E } from './tests2e.js';
 export { flipPiece };
 
 // ---- helpers ----
@@ -410,7 +411,7 @@ export const TESTS = [
 
 export async function runAll(write, filter) {
   const results = [];
-  for (const t of [...TESTS, ...TESTS_2A, ...TESTS_2B, ...TESTS_2C, ...TESTS_2D]) {
+  for (const t of [...TESTS, ...TESTS_2A, ...TESTS_2B, ...TESTS_2C, ...TESTS_2D, ...TESTS_2E]) {
     if (filter && !filter.test(t.name)) continue;
     const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
     let r;

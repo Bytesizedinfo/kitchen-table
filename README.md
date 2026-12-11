@@ -39,6 +39,12 @@ A realistic 3D food preparation simulator in the browser. Heat really moves thro
 - Two-slot toaster with a shade dial (sets the timer) and a lever: the elements glow, the bread browns on both faces, then pops up.
 - White bread, croissant, glazed donut, chocolate-chip cookie (the chips melt in place), a layer cake (sponge, jam, buttercream) and a cheesecake to slice and plate.
 
+## Phase 2e: oven and food sizes (simulation only)
+
+- An oven that warms from cold at a domestic oven's rate (350 °F in about 13 minutes) or starts preheated, with still air, a fan, or 100 % steam. Steam condenses on food below 100 °C, so it heats far faster and the surface stays wet and pale.
+- Any food at a recipe's size: `world.add(food, { mass, thickness })` stretches its shape to the given thickness and scales it across to the given weight, keeping its grid resolution.
+- Not in the 3D kitchen yet: put food in with `world.place(piece, 'oven')` and `world.oven.start(°C, { preheated, fan, steam })`.
+
 ## The science
 
 Every number is in [SOURCES.md](SOURCES.md) (also in the app under **Sources**), tagged as sourced, calibrated or constant. Tests in `js/test/tests.js` check the simulator against exact heat-conduction solutions and against the sourced behaviours (Williams' boiled egg, egg proteins at 64 °C, surfaces held below boiling while wet, pectin kinetics, USDA holds, steak doneness and cooking loss).

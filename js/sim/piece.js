@@ -24,11 +24,39 @@ export function getMaterial(id) {
 
 let NEXT_ID = 1;
 
+/** The thickest point of a food's shape (m): its tallest column, sampled every 2 mm across. */
+function thickest({ dims: [X, Y, Z], sdf }) {
+  const dy = Y / 200;
+  let most = 0;
+  for (let x = -X / 2; x <= X / 2; x += 0.002) for (let z = -Z / 2; z <= Z / 2; z += 0.002) {
+    let n = 0;
+    for (let y = -Y / 2; y <= Y / 2; y += dy) n += sdf(x, y, z) < 0;
+    most = Math.max(most, n * dy);
+  }
+  return most;
+}
+
+/** A food at another size: `thickness` (m) stretches its shape vertically, measured at its thickest
+ *  point; `mass` (kg) then scales it across, or all over if no thickness is given. Grid cells scale
+ *  with the shape, so a small piece keeps its resolution. m0: the food's own mass. */
+function resize(spec, { mass, thickness }, m0) {
+  const ky = thickness ? thickness / thickest(spec) : Math.cbrt(mass / m0);
+  const kx = mass ? Math.sqrt(mass / m0 / ky) : 1;
+  const k = [kx, ky, kx], { sdf, mat } = spec;
+  return { ...spec, dims: spec.dims.map((d, i) => d * k[i]), cell: spec.cell.map((d, i) => d * k[i]),
+    meshCell: spec.meshCell && spec.meshCell * Math.min(kx, ky),
+    sdf: (x, y, z) => sdf(x / kx, y / ky, z / kx) * Math.min(kx, ky), mat: (x, y, z) => mat(x / kx, y / ky, z / kx) };
+}
+
 export class Piece {
   /** Build a fresh piece from a food definition. */
   static create(foodId, opts = {}) {
     const def = FOODS[foodId];
-    const spec = def.build(opts);
+    let spec = def.build(opts);
+    if (opts.mass || opts.thickness) {
+      const m0 = opts.mass ? Piece.create(foodId, { ...opts, mass: 0, thickness: 0 }).mass() : 0;
+      spec = resize(spec, opts, m0);
+    }
     const mats = def.mats.map(getMaterial);
     const [Lx, Ly, Lz] = spec.dims, [dx, dy, dz] = spec.cell;
     const pad = 1;

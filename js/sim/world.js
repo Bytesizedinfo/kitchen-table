@@ -1,7 +1,7 @@
 // The simulated kitchen: pieces, burners, pan, pot. Fixed thermal tick; pure (no DOM / three.js).
 import { pv } from './params.js';
 import { wair } from './heat.js';
-import { Burner, Pan, Pot, Toaster } from './appliances.js';
+import { Burner, Oven, Pan, Pot, Toaster } from './appliances.js';
 import { qAxis } from './math.js';
 import { Piece } from './piece.js';
 import { FOODS } from './foods.js';
@@ -20,6 +20,7 @@ export class World {
     this.pan = new Pan(this.burners[0]);
     this.pot = new Pot(this.burners[1]);
     this.toaster = new Toaster();
+    this.oven = new Oven();
     this.pieces = [];
     this.bits = [];
     this.puddles = [];
@@ -109,6 +110,7 @@ export class World {
       this.emit('move', p);
       return;
     }
+    else if (kind === 'oven') { app = this.oven; }
     else if (kind === 'hand') { y = p.pos[1]; }
     if (kind !== 'hand' && p.upright) { p.quat = [0, 0, 0, 1]; p.upright = false; }
     // centre the piece's bounds over x,z
@@ -150,6 +152,12 @@ export class World {
       }
       else { air.T = Tamb + 0.05 * (ts.Te - Tamb); air.Trad = Tamb + 0.1 * (ts.Te - Tamb); }
     }
+    else if (sup === 'oven') {
+      // oven air and walls at the oven's temperature, and the tray under the food too
+      const ov = this.oven, h = pv(ov.steam ? 'h_steam' : ov.fan ? 'h_oven_fan' : 'h_oven_still');
+      e.air = { h, T: ov.T, Trad: ov.T, eps: pv('eps_food'), w: ov.steam ? 1 : air.w };
+      e.ins = { h, T: ov.T };
+    }
     else if (sup === 'fridge' || sup === 'freezer') {
       const T = pv(sup === 'fridge' ? 'fridge_T' : 'freezer_T'), h = pv('h_fridge');
       e.air = { h, T, Trad: T, eps: pv('eps_food'), w: wair(T, sup === 'fridge' ? 0.85 : 0.8) };
@@ -175,7 +183,7 @@ export class World {
       p.classify(this);
       // a piece in equilibrium with still surroundings sleeps: it is updated every 10 s instead of every tick
       const sup = p.support ? p.support.kind : 'table';
-      const still = sup !== 'pan' && sup !== 'pot' && sup !== 'hand' && sup !== 'toaster' && p._bcKey === key0 && !p.awakeForce && !p.envOverride;
+      const still = sup !== 'pan' && sup !== 'pot' && sup !== 'hand' && sup !== 'toaster' && sup !== 'oven' && p._bcKey === key0 && !p.awakeForce && !p.envOverride;
       if (still && p.calm > 30) {
         p.sleepAcc += dt;
         if (p.sleepAcc < 10) { p.lastOut = null; continue; }
@@ -234,6 +242,7 @@ export class World {
     // toaster: when the timer runs out the bread pops up
     const lowered = this.toaster.on;
     this.toaster.step(dt, this.Tamb);
+    this.oven.step(dt, this.Tamb);
     if (lowered !== this.toaster.on) this.retoast();
     this.events.sizzle = sizzle + this.pan.evap;
     this.events.boil = this.pot.boiling ? 1 : this.pot.T > 85 ? (this.pot.T - 85) / 15 : 0;

@@ -97,6 +97,23 @@ export class Pot {
 }
 
 /** Two-slot pop-up toaster: nichrome elements on both sides of each slot radiate onto the bread. */
+/** An oven: air and walls warm towards the set temperature at a steady rate (or start there,
+ *  preheated). A fan stirs the air; steam fills it with steam at up to 100 °C. Not drawn yet:
+ *  pieces go in with world.place(p, 'oven'). */
+export class Oven {
+  constructor() { this.kind = 'oven'; this.on = false; this.setT = 0; this.fan = false; this.steam = false; this.T = pv('Tamb'); }
+  start(setT, { preheated = false, fan = false, steam = false } = {}) {
+    this.on = true; this.fan = fan; this.steam = steam; this.setT = steam ? Math.min(setT, 100) : setT;
+    if (preheated) this.T = this.setT;
+  }
+  stop() { this.on = false; }
+  level() { return 0; }
+  step(dt, Tamb) {
+    // switched off, it is opened to the room (cooling down with the door shut is not modelled)
+    this.T = this.on ? Math.min(this.setT, this.T + pv('oven_heat_rate') * dt) : Tamb;
+  }
+}
+
 export class Toaster {
   constructor() {
     const L = LAYOUT.toaster;
