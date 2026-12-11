@@ -44,6 +44,7 @@ A realistic 3D food preparation simulator in the browser. Heat really moves thro
 - An oven that warms from cold at a domestic oven's rate (350 °F in about 13 minutes) or starts preheated, with still air or a fan, and any steam level from dry to 100 %. Below the dew point steam condenses onto the food, giving up its latent heat and wetting the surface, so steam cooks faster and keeps the surface pale; once the surface passes the dew point it dries and can brown.
 - Oven profiles (`OVENS`): a generic oven, a Bosch HBA63S451A (conventional, 3D hot air) and an Anova Precision Oven 2.0 (bake, convection, air fry; warm-up rates from RTINGS; steam).
 - Hob profiles (`HOBS`): gas, and a Miele KM 7678 FL induction hob (2.6 kW per area, 3.65 kW TwinBooster, 84 % to the pan). `new World({ hob: 'miele_km7678fl' })`; `burner.boost = true` for TwinBooster.
+- Doneness from the outside in: every cell remembers the hottest it has been, so `piece.donenessProfile()` gives the share of the piece on each rung of its doneness ladder (and how deep the layer beyond each rung is), and `piece.waterKept(depth)` the water left near the surface. Taking a fillet to 'cooked through' in a 220 °C fan oven leaves 59 % of it past 68 °C (dry); at 120 °C, 36 %.
 - Any food at a recipe's size: `world.add(food, { mass, thickness })` stretches its shape to the given thickness and scales it across to the given weight, keeping its grid resolution.
 - Not in the 3D kitchen yet: put food in with `world.place(piece, 'oven')` and `world.oven.start(°C, { preheated, model, mode, humidity })`.
 

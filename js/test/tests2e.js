@@ -108,4 +108,24 @@ export const TESTS_2E = [
       return { pass: twin < ind && ind < gas && gas / ind > 1.3, info: { gas_min: r2(gas, 1), induction_min: r2(ind, 1), twinbooster_min: r2(twin, 1) } };
     },
   },
+  {
+    name: 'hot_oven_leaves_a_thicker_dry_band_than_a_gentle_one', tag: 'P',
+    run() {
+      // the same fillet taken to 'cooked through' at its centre: at 220 °C the outside has long passed
+      // 68 °C (dry) by then; at 120 °C the gradient is shallower
+      const atDone = (T) => {
+        const W = new World(); W.oven.start(T, { fan: true, preheated: true });
+        const p = W.add('salmon', { mass: 0.1135, thickness: 0.025 }); W.place(p, 'oven');
+        let t = 0; while (p.doneness() !== 'cooked through, flakes' && t < 7200) { W.tick(1); t++; }
+        const prof = p.donenessProfile(), dry = prof.find((r) => r.label === 'dry');
+        const sum = prof.reduce((a, r) => a + r.frac, 0);
+        return { min: t / 60, dry_frac: dry.frac, dry_mm: prof.find((r) => r.label === 'cooked through, flakes').beyond_mm, sum,
+          water_outer: p.waterKept(0.002).outer, surface: p.surfaceT() };
+      };
+      const hot = atDone(220), gentle = atDone(120);
+      const ok = Math.abs(hot.sum - 1) < 1e-6 && hot.dry_mm > 1.3 * gentle.dry_mm && hot.dry_frac > gentle.dry_frac && hot.water_outer < gentle.water_outer;
+      const f = (x) => ({ min: r2(x.min, 1), dry_pct: r2(100 * x.dry_frac, 0), dry_mm: r2(x.dry_mm, 1), outer_2mm_water_kept: r2(x.water_outer, 2), surface: r2(x.surface, 0) });
+      return { pass: ok, info: { at_220C: f(hot), at_120C: f(gentle) } };
+    },
+  },
 ];
