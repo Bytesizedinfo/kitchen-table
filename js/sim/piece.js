@@ -321,14 +321,16 @@ export class Piece {
   }
   /** Mean browning of the faces pointing along ±y in rest space (the two big faces of a slice). */
   faceBrown() { const g = this.grid; let a = 0, s = 0; for (let i = 0; i < g.nSkin; i++) if (g.skinMask[i] & 12 && !(g.skinMask[i] & 51)) { a += g.skinArea[i]; s += g.skinArea[i] * g.brown[i]; } return a ? s / a : 0; }
-  /** Doneness ladders set by the highest temperature reached: [label, from °C], least cooked first.
-   *  null for foods judged otherwise (browning, firmness, egg proteins). */
+  /** Doneness ladders set by the highest temperature reached: [label, from °C, best?], least cooked
+   *  first; best marks the rung tasters prefer, where a source gives one. null for foods judged
+   *  otherwise (browning, firmness, egg proteins). */
   tempLadder() {
     const k = this.def.kind, dn = this.def.done;
     if (dn === 'poultry') return [['raw', -Infinity], ['not yet safe (pink-white centre)', pv('ck_myosin_Tm')],
       ['cooked, juicy', pv('safe_poultry')], ['overcooked, dry', pv('ck_actin_Tm') + 4]];
-    if (dn === 'fish') return [['raw, translucent', -Infinity], ['medium-rare (translucent centre)', pv('sal_opaque_Tm')],
-      ['medium', 55], ['cooked through, flakes', pv('safe_fish')], ['dry', 68]];
+    // salmon by America's Test Kitchen's tasting; the 145 °F (USDA) rung is where it starts to dry
+    if (dn === 'fish') return [['raw, translucent', -Infinity], ['medium-rare, silky', pv('fish_mr_lo'), true],
+      ['medium, firm', pv('fish_med_lo')], ['cooked through, drying', pv('safe_fish')], ['well done, very dry', pv('fish_wd_lo')]];
     if (k === 'meat' && !dn) return [['raw / blue', -Infinity], ['rare', pv('rare_lo')], ['medium-rare', pv('mr_lo')],
       ['medium', pv('med_lo')], ['medium-well', pv('mw_lo')], ['well done', pv('wd_lo')]];
     return null;
@@ -340,6 +342,8 @@ export class Piece {
     if (this.def.kind === 'veg' && g.proc.firm) { const f = g.proc.firm[c]; return f > 0.9 ? 0 : f > 0.5 ? 1 : f > 0.15 ? 2 : 3; }
     return -1;
   }
+  /** The rung tasters prefer, where the ladder names one. */
+  bestRung() { const l = this.tempLadder(); const b = l && l.find((r) => r[2]); return b ? b[0] : null; }
   /** Labels of cellRung, least cooked first. */
   rungLabels() {
     const l = this.tempLadder();

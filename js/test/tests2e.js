@@ -111,17 +111,15 @@ export const TESTS_2E = [
   {
     name: 'hot_oven_leaves_a_thicker_dry_band_than_a_gentle_one', tag: 'P',
     run() {
-      // the same fillet taken to 'cooked through' at its centre: at 220 °C the outside has long passed
-      // 68 °C (dry) by then; at 120 °C the gradient is shallower (though the longer cook evaporates
-      // about as much water from the outer layer)
+      // the same fillet taken to medium-rare at its centre (America's Test Kitchen's pick): at 220 °C much
+      // of the outside has passed 145 °F (drying) by then; at 120 °C the gradient is shallower
       const atDone = (T) => {
         const W = new World(); W.oven.start(T, { fan: true, preheated: true });
         const p = W.add('salmon', { mass: 0.1135, thickness: 0.025 }); W.place(p, 'oven');
-        let t = 0; while (p.doneness() !== 'cooked through, flakes' && t < 7200) { W.tick(1); t++; }
-        const prof = p.donenessProfile(), dry = prof.find((r) => r.label === 'dry');
-        const sum = prof.reduce((a, r) => a + r.frac, 0);
-        return { min: t / 60, dry_frac: dry.frac, dry_mm: prof.find((r) => r.label === 'cooked through, flakes').beyond_mm, sum,
-          water_outer: p.waterKept(0.002).outer, surface: p.surfaceT() };
+        let t = 0; while (p.doneness() !== p.bestRung() && t < 7200) { W.tick(1); t++; }
+        const prof = p.donenessProfile(), i = prof.findIndex((r) => r.label === 'cooked through, drying');
+        return { min: t / 60, dry_frac: prof.slice(i).reduce((a, r) => a + r.frac, 0), dry_mm: prof[i - 1].beyond_mm,
+          sum: prof.reduce((a, r) => a + r.frac, 0), water_outer: p.waterKept(0.002).outer, surface: p.surfaceT() };
       };
       const hot = atDone(220), gentle = atDone(120);
       const ok = Math.abs(hot.sum - 1) < 1e-6 && hot.dry_mm > 1.3 * gentle.dry_mm && hot.dry_frac > gentle.dry_frac;
