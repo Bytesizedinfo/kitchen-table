@@ -31,7 +31,8 @@ export function evapDrive(Ts, winf) {
   return Math.log(1 + (ws - winf) / Math.max(1e-6, 1 - ws));
 }
 /** As evapDrive, but negative below the dew point: vapour then condenses onto the surface. B is kept
- *  above −0.9 so pure steam stays finite (its condensation is then limited by conduction inward). */
+ *  above −0.9 so pure steam stays finite: a numerical cap (not sourced) that limits condensation to
+ *  ln 10 · h/cp · Lv: about 80 kW/m² in a fan oven (h = 16 W/m²K). */
 export function massDrive(Ts, winf) {
   const ws = wsat(Ts);
   return Math.log(1 + Math.max(-0.9, (ws - winf) / Math.max(1e-6, 1 - ws)));

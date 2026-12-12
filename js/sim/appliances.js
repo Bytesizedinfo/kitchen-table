@@ -1,12 +1,13 @@
-// Burners, a cast-iron pan and a pot of water, as lumped thermal masses.
+// Burners, a cast-iron pan, a pot of water and an oven, as lumped thermal masses; a toaster.
 import { pv } from './params.js';
 import { evapDrive, wair, wsat } from './heat.js';
 import { LAYOUT, BURNER_TOP } from './layout.js';
 
 const SIG = 5.670374e-8;
 
-/** Hobs we have specs for: input power at settings 1 and 10, an optional booster, and how much of
- *  it reaches the pan. Induction steps are taken as linear in power (assumed). */
+/** Hobs we have specs for: input power at the lowest setting (gas) and at 10, an optional booster,
+ *  and how much of it reaches the pan. Induction settings are taken as linear in power from 0
+ *  (assumed: setting 1 is a tenth of full power). */
 export const HOBS = {
   gas: { min: 'burner_min', max: 'burner_max', eff: 'gas_eff' },
   miele_km7678fl: { min: null, max: 'miele_area_w', boost: 'miele_twinbooster_w', eff: 'induction_eff' },
@@ -19,8 +20,8 @@ export class Burner {
     const h = HOBS[this.hob];
     if (this.boost && h.boost) return pv(h.boost) * pv(h.eff);
     if (this.setting <= 0) return 0;
-    const s = Math.min(10, this.setting) / 10, max = pv(h.max), min = h.min ? pv(h.min) : max / 10;
-    return (h.min ? min + (max - min) * s : max * s) * pv(h.eff);
+    const s = Math.min(10, this.setting) / 10, max = pv(h.max), min = h.min ? pv(h.min) : 0;
+    return (min + (max - min) * s) * pv(h.eff);
   }
 }
 
@@ -105,11 +106,6 @@ export class Pot {
   }
 }
 
-/** Two-slot pop-up toaster: nichrome elements on both sides of each slot radiate onto the bread. */
-/** An oven: air and walls warm towards the set temperature at a steady rate (or start there,
- *  preheated). A fan stirs the air. humidity (0–1) is the steam share of the oven air by mass, as a
- *  combi or steam oven sets it; below 100 °C it is capped at saturation. Not drawn yet: pieces go in
- *  with world.place(p, 'oven'). */
 /** Ovens we have specs for. rate names a params.js warm-up rate (null: generic oven_heat_rate). */
 export const OVENS = {
   // wide enough for any domestic oven (assumed)
@@ -127,6 +123,10 @@ export const OVENS = {
     air_fry: { fan: true, rate: 'apo2_rate_airfry' } } },
 };
 
+/** An oven: air and walls warm towards the set temperature at a steady rate (or start there,
+ *  preheated), then hold it or, with an on/off thermostat, swing around it. A fan stirs the air.
+ *  humidity (0–1) is the steam share of the oven air by mass, capped at saturation below 100 °C.
+ *  Not drawn yet: pieces go in with world.place(p, 'oven'). */
 export class Oven {
   constructor() { this.kind = 'oven'; this.on = false; this.setT = 0; this.fan = false; this.humidity = 0; this.T = pv('Tamb'); }
   /** opts.model and opts.mode pick a row of OVENS, which sets fan, warm-up rate and limits;
@@ -144,10 +144,9 @@ export class Oven {
   }
   stop() { this.on = false; }
   level() { return 0; }
-  /** Vapour mass fraction of the oven air, given the room air's. */
-  // The Anova's steam setting is relative humidity at or below 100 °C (its manual); above that it is
-  // steam output with the humidity unmeasured, so humidity is then taken as the steam mass fraction,
-  // an upper bound.
+  /** Vapour mass fraction of the oven air, given the room air's. The Anova's steam setting is
+   *  relative humidity at or below 100 °C (its manual); above that it is steam output with the
+   *  humidity unmeasured, so it is then taken as the steam mass fraction, an upper bound. */
   airW(wRoom) {
     if (this.model === 'anova_apo2' && this.T <= 100) return Math.max(wRoom, wair(this.T, this.humidity));
     return Math.max(wRoom, Math.min(this.humidity, wsat(Math.min(this.T, 100))));
@@ -165,6 +164,7 @@ export class Oven {
   }
 }
 
+/** Two-slot pop-up toaster: nichrome elements on both sides of each slot radiate onto the bread. */
 export class Toaster {
   constructor() {
     const L = LAYOUT.toaster;
