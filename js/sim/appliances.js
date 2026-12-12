@@ -117,9 +117,11 @@ export const OVENS = {
     conventional: { fan: false, rate: null }, fan: { fan: true, rate: null } } },
   // Bosch HBA63S451A (Serie 6 built-in). No spec sheet found: generic warm-up rate; 30–275 °C is
   // the usual Serie 6 range, assumed.
-  bosch_hba63s451a: { minT: 30, maxT: 275, steam: false, modes: {
+  // Its thermostat switches the element on and off, so the oven swings around the set point.
+  bosch_hba63s451a: { minT: 30, maxT: 275, steam: false, cycles: true, modes: {
     conventional: { fan: false, rate: null }, hotair_3d: { fan: true, rate: null } } },
   // Anova Precision Oven 2.0: 25–250 °C, steam 0–100 %, rear fan always runs (Anova manual).
+  // It holds the set temperature without overshoot (RTINGS), so it is modelled as steady.
   anova_apo2: { minT: 25, maxT: 250, steam: true, modes: {
     bake: { fan: true, rate: 'apo2_rate_bake' }, convection: { fan: true, rate: 'apo2_rate_rear' },
     air_fry: { fan: true, rate: 'apo2_rate_airfry' } } },
@@ -137,15 +139,29 @@ export class Oven {
     this.on = true; this.model = model; this.mode = mode;
     this.fan = fan ?? spec.fan; this.rate = rate ?? (spec.rate ? pv(spec.rate) : null);
     this.humidity = humidity; this.setT = Math.min(lim.maxT, Math.max(lim.minT, setT));
+    this.cycles = !!lim.cycles; this.heating = true;
     if (preheated) this.T = this.setT;
   }
   stop() { this.on = false; }
   level() { return 0; }
   /** Vapour mass fraction of the oven air, given the room air's. */
-  airW(wRoom) { return Math.max(wRoom, Math.min(this.humidity, wsat(Math.min(this.T, 100)))); }
+  // The Anova's steam setting is relative humidity at or below 100 °C (its manual); above that it is
+  // steam output with the humidity unmeasured, so humidity is then taken as the steam mass fraction,
+  // an upper bound.
+  airW(wRoom) {
+    if (this.model === 'anova_apo2' && this.T <= 100) return Math.max(wRoom, wair(this.T, this.humidity));
+    return Math.max(wRoom, Math.min(this.humidity, wsat(Math.min(this.T, 100))));
+  }
   step(dt, Tamb) {
     // switched off, it is opened to the room (cooling down with the door shut is not modelled)
-    this.T = this.on ? Math.min(this.setT, this.T + (this.rate ?? pv('oven_heat_rate')) * dt) : Tamb;
+    if (!this.on) { this.T = Tamb; return; }
+    const r = this.rate ?? pv('oven_heat_rate');
+    if (!this.cycles) { this.T = Math.min(this.setT, this.T + r * dt); return; }
+    // on/off thermostat: the element heats past the set point by the swing, switches off, and the
+    // oven cools to the swing below it; the cooling rate makes one cycle last the sourced period
+    const A = pv('oven_swing'), cool = (2 * A) / Math.max(1, pv('oven_cycle_period') - (2 * A) / r);
+    if (this.heating) { this.T += r * dt; if (this.T >= this.setT + A) this.heating = false; }
+    else { this.T -= cool * dt; if (this.T <= this.setT - A) this.heating = true; }
   }
 }
 

@@ -112,7 +112,8 @@ export const TESTS_2E = [
     name: 'hot_oven_leaves_a_thicker_dry_band_than_a_gentle_one', tag: 'P',
     run() {
       // the same fillet taken to 'cooked through' at its centre: at 220 °C the outside has long passed
-      // 68 °C (dry) by then; at 120 °C the gradient is shallower
+      // 68 °C (dry) by then; at 120 °C the gradient is shallower (though the longer cook evaporates
+      // about as much water from the outer layer)
       const atDone = (T) => {
         const W = new World(); W.oven.start(T, { fan: true, preheated: true });
         const p = W.add('salmon', { mass: 0.1135, thickness: 0.025 }); W.place(p, 'oven');
@@ -123,9 +124,30 @@ export const TESTS_2E = [
           water_outer: p.waterKept(0.002).outer, surface: p.surfaceT() };
       };
       const hot = atDone(220), gentle = atDone(120);
-      const ok = Math.abs(hot.sum - 1) < 1e-6 && hot.dry_mm > 1.3 * gentle.dry_mm && hot.dry_frac > gentle.dry_frac && hot.water_outer < gentle.water_outer;
+      const ok = Math.abs(hot.sum - 1) < 1e-6 && hot.dry_mm > 1.3 * gentle.dry_mm && hot.dry_frac > gentle.dry_frac;
       const f = (x) => ({ min: r2(x.min, 1), dry_pct: r2(100 * x.dry_frac, 0), dry_mm: r2(x.dry_mm, 1), outer_2mm_water_kept: r2(x.water_outer, 2), surface: r2(x.surface, 0) });
       return { pass: ok, info: { at_220C: f(hot), at_120C: f(gentle) } };
+    },
+  },
+  {
+    name: 'bosch_cycles_around_the_set_point_apo_holds_it', tag: 'P',
+    run() {
+      const trace = (model, mode) => {
+        const W = new World(); W.oven.start(200, { model, mode, preheated: true });
+        let lo = 1e9, hi = -1e9, sum = 0, peaks = [], prev = 0, rising = true;
+        for (let t = 0; t < 3600; t++) {
+          W.tick(1); const T = W.oven.T;
+          if (t >= 600) { lo = Math.min(lo, T); hi = Math.max(hi, T); sum += T; }
+          if (rising && T < prev) { peaks.push(t); rising = false; } else if (T > prev) rising = true;
+          prev = T;
+        }
+        const gaps = peaks.slice(1).map((p, i) => p - peaks[i]);
+        return { lo, hi, mean: sum / 3000, period_min: gaps.length ? gaps.reduce((a, b) => a + b) / gaps.length / 60 : null };
+      };
+      const b = trace('bosch_hba63s451a', 'hotair_3d'), a = trace('anova_apo2', 'convection');
+      const ok = b.hi - b.lo > 25 && Math.abs(b.mean - 200) < 3 && Math.abs(b.period_min - 8) < 0.5 && a.hi - a.lo < 0.01;
+      const f = (x) => ({ min: r2(x.lo, 0), max: r2(x.hi, 0), mean: r2(x.mean, 1), period_min: x.period_min && r2(x.period_min, 1) });
+      return { pass: ok, info: { bosch: f(b), apo: f(a) } };
     },
   },
 ];
