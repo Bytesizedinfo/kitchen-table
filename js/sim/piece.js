@@ -24,11 +24,39 @@ export function getMaterial(id) {
 
 let NEXT_ID = 1;
 
+/** The thickest point of a food's shape (m): its tallest column, sampled every 2 mm across. */
+function thickest({ dims: [X, Y, Z], sdf }) {
+  const dy = Y / 200;
+  let most = 0;
+  for (let x = -X / 2; x <= X / 2; x += 0.002) for (let z = -Z / 2; z <= Z / 2; z += 0.002) {
+    let n = 0;
+    for (let y = -Y / 2; y <= Y / 2; y += dy) n += sdf(x, y, z) < 0;
+    most = Math.max(most, n * dy);
+  }
+  return most;
+}
+
+/** A food at another size: `thickness` (m) stretches its shape vertically, measured at its thickest
+ *  point; `mass` (kg) then scales it across, or all over if no thickness is given. Grid cells scale
+ *  with the shape, so a small piece keeps its resolution. m0: the food's own mass. */
+function resize(spec, { mass, thickness }, m0) {
+  const ky = thickness ? thickness / thickest(spec) : Math.cbrt(mass / m0);
+  const kx = mass ? Math.sqrt(mass / m0 / ky) : 1;
+  const k = [kx, ky, kx], { sdf, mat } = spec;
+  return { ...spec, dims: spec.dims.map((d, i) => d * k[i]), cell: spec.cell.map((d, i) => d * k[i]),
+    meshCell: spec.meshCell && spec.meshCell * Math.min(kx, ky),
+    sdf: (x, y, z) => sdf(x / kx, y / ky, z / kx) * Math.min(kx, ky), mat: (x, y, z) => mat(x / kx, y / ky, z / kx) };
+}
+
 export class Piece {
   /** Build a fresh piece from a food definition. */
   static create(foodId, opts = {}) {
     const def = FOODS[foodId];
-    const spec = def.build(opts);
+    let spec = def.build(opts);
+    if (opts.mass || opts.thickness) {
+      const m0 = opts.mass ? Piece.create(foodId, { ...opts, mass: 0, thickness: 0 }).mass() : 0;
+      spec = resize(spec, opts, m0);
+    }
     const mats = def.mats.map(getMaterial);
     const [Lx, Ly, Lz] = spec.dims, [dx, dy, dz] = spec.cell;
     const pad = 1;
@@ -272,6 +300,9 @@ export class Piece {
     }
     const core = this.coreT();
     if (core > this.coreMax) this.coreMax = core;
+    // hottest each cell has been (doneness by depth); a grid rebuilt without it starts afresh
+    const g = this.grid, Tp = g.proc.Tpeak || g.addProc('Tpeak', -Infinity);
+    for (let c = 0; c < g.N; c++) if (g.T[c] > Tp[c]) Tp[c] = g.T[c];
     const kind = this.def.safe;
     if (kind === 'beef') {
       const t = this.minT();
@@ -290,23 +321,61 @@ export class Piece {
   }
   /** Mean browning of the faces pointing along ±y in rest space (the two big faces of a slice). */
   faceBrown() { const g = this.grid; let a = 0, s = 0; for (let i = 0; i < g.nSkin; i++) if (g.skinMask[i] & 12 && !(g.skinMask[i] & 51)) { a += g.skinArea[i]; s += g.skinArea[i] * g.brown[i]; } return a ? s / a : 0; }
+  /** Doneness ladders set by the highest temperature reached: [label, from °C, best?], least cooked
+   *  first; best marks the rung tasters prefer, where a source gives one. null for foods judged
+   *  otherwise (browning, firmness, egg proteins). */
+  tempLadder() {
+    const k = this.def.kind, dn = this.def.done;
+    if (dn === 'poultry') return [['raw', -Infinity], ['not yet safe (pink-white centre)', pv('ck_myosin_Tm')],
+      ['cooked, juicy', pv('safe_poultry')], ['overcooked, dry', pv('ck_actin_Tm') + 4]];
+    // salmon by America's Test Kitchen's tasting; the 145 °F (USDA) rung is where it starts to dry
+    if (dn === 'fish') return [['raw, translucent', -Infinity], ['medium-rare, silky', pv('fish_mr_lo'), true],
+      ['medium, firm', pv('fish_med_lo')], ['cooked through, drying', pv('safe_fish')], ['well done, very dry', pv('fish_wd_lo')]];
+    if (k === 'meat' && !dn) return [['raw / blue', -Infinity], ['rare', pv('rare_lo')], ['medium-rare', pv('mr_lo')],
+      ['medium', pv('med_lo')], ['medium-well', pv('mw_lo')], ['well done', pv('wd_lo')]];
+    return null;
+  }
+  /** Rung of the ladder a cell is on: by its peak temperature, or for veg by its firmness. -1 if neither applies. */
+  cellRung(c, ladder = this.tempLadder()) {
+    const g = this.grid;
+    if (ladder) { const t = g.proc.Tpeak ? g.proc.Tpeak[c] : g.T[c]; let r = 0; while (r + 1 < ladder.length && t >= ladder[r + 1][1]) r++; return r; }
+    if (this.def.kind === 'veg' && g.proc.firm) { const f = g.proc.firm[c]; return f > 0.9 ? 0 : f > 0.5 ? 1 : f > 0.15 ? 2 : 3; }
+    return -1;
+  }
+  /** The rung tasters prefer, where the ladder names one. */
+  bestRung() { const l = this.tempLadder(); const b = l && l.find((r) => r[2]); return b ? b[0] : null; }
+  /** Labels of cellRung, least cooked first. */
+  rungLabels() {
+    const l = this.tempLadder();
+    if (l) return l.map((r) => r[0]);
+    return this.def.kind === 'veg' ? ['raw-firm', 'crisp-tender', 'tender', 'very soft'] : null;
+  }
+  /** How doneness varies from the outside in: the share of the piece's mass on each rung, and the
+   *  depth of the layer beyond each rung (volume more cooked than that rung over surface area, mm). */
+  donenessProfile() {
+    const labels = this.rungLabels(); if (!labels) return null;
+    const g = this.grid, ladder = this.tempLadder(), m = labels.map(() => 0), v = labels.map(() => 0);
+    let M = 0;
+    for (let c = 0; c < g.N; c++) if (g.occ[c]) {
+      const r = this.cellRung(c, ladder), mc = g.ms[c] + g.mw[c];
+      m[r] += mc; v[r] += 1; M += mc;
+    }
+    let A = 0; for (let s = 0; s < g.nSkin; s++) A += g.skinArea[s];
+    const V = g.cellVol();
+    return labels.map((label, r) => ({ label, frac: m[r] / M, beyond_mm: (1000 * V * v.slice(r + 1).reduce((a, b) => a + b, 0)) / A }));
+  }
+  /** Share of its starting water the food still holds within `depth` (m) of the surface, and deeper. */
+  waterKept(depth) {
+    const g = this.grid; let w = 0, w0 = 0, wi = 0, wi0 = 0;
+    for (let c = 0; c < g.N; c++) if (g.occ[c] && g.mw0[c] > 0) {
+      if (g.dist[c] <= depth) { w += g.mw[c]; w0 += g.mw0[c]; } else { wi += g.mw[c]; wi0 += g.mw0[c]; }
+    }
+    return { outer: w0 ? w / w0 : null, inner: wi0 ? wi / wi0 : null };
+  }
   doneness() {
     const k = this.def.kind, dn = this.def.done;
-    if (dn === 'poultry') {
-      const t = this.coreMax;
-      if (t < pv('ck_myosin_Tm')) return 'raw';
-      if (t < pv('safe_poultry')) return 'not yet safe (pink-white centre)';
-      if (t < pv('ck_actin_Tm') + 4) return 'cooked, juicy';
-      return 'overcooked, dry';
-    }
-    if (dn === 'fish') {
-      const t = this.coreMax;
-      if (t < pv('sal_opaque_Tm')) return 'raw, translucent';
-      if (t < 55) return 'medium-rare (translucent centre)';
-      if (t < pv('safe_fish')) return 'medium';
-      if (t < 68) return 'cooked through, flakes';
-      return 'dry';
-    }
+    const ladder = this.tempLadder();
+    if (ladder) { let r = 0; while (r + 1 < ladder.length && this.coreMax >= ladder[r + 1][1]) r++; return ladder[r][0]; }
     if (dn === 'bacon') {
       const b = this.skinMean(this.grid.brown);
       if (b < 0.2) return 'raw';
@@ -323,15 +392,6 @@ export class Piece {
       if (b < 1.0) return 'golden toast';
       if (b < 2.0) return 'dark toast';
       return 'burnt';
-    }
-    if (k === 'meat') {
-      const t = this.coreMax;
-      if (t < pv('rare_lo')) return 'raw / blue';
-      if (t < pv('mr_lo')) return 'rare';
-      if (t < pv('med_lo')) return 'medium-rare';
-      if (t < pv('mw_lo')) return 'medium';
-      if (t < pv('wd_lo')) return 'medium-well';
-      return 'well done';
     }
     if (k === 'egg') {
       const w1 = this.procMean('ovotransferrin', 0), w2 = this.procMean('ovalbumin', 0);

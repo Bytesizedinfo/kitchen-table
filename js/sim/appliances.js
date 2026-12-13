@@ -1,17 +1,27 @@
-// Burners, a cast-iron pan and a pot of water, as lumped thermal masses.
+// Burners, a cast-iron pan, a pot of water and an oven, as lumped thermal masses; a toaster.
 import { pv } from './params.js';
-import { evapDrive, wair } from './heat.js';
+import { evapDrive, wair, wsat } from './heat.js';
 import { LAYOUT, BURNER_TOP } from './layout.js';
 
 const SIG = 5.670374e-8;
 
+/** Hobs we have specs for: input power at the lowest setting (gas) and at 10, an optional booster,
+ *  and how much of it reaches the pan. Induction settings are taken as linear in power from 0
+ *  (assumed: setting 1 is a tenth of full power). */
+export const HOBS = {
+  gas: { min: 'burner_min', max: 'burner_max', eff: 'gas_eff' },
+  miele_km7678fl: { min: null, max: 'miele_area_w', boost: 'miele_twinbooster_w', eff: 'induction_eff' },
+};
+
 export class Burner {
-  constructor(i) { this.i = i; this.setting = 0; this.x = LAYOUT.burners[i].x; this.z = LAYOUT.burners[i].z; }
-  /** Heat delivered to the vessel (W). Gas valve output roughly linear between simmer and max. */
+  constructor(i, hob = 'gas') { this.i = i; this.hob = hob; this.setting = 0; this.boost = false; this.x = LAYOUT.burners[i].x; this.z = LAYOUT.burners[i].z; }
+  /** Heat delivered to the vessel (W). Output roughly linear between the lowest setting and max. */
   power() {
+    const h = HOBS[this.hob];
+    if (this.boost && h.boost) return pv(h.boost) * pv(h.eff);
     if (this.setting <= 0) return 0;
-    const s = Math.min(10, this.setting) / 10;
-    return (pv('burner_min') + (pv('burner_max') - pv('burner_min')) * s) * pv('gas_eff');
+    const s = Math.min(10, this.setting) / 10, max = pv(h.max), min = h.min ? pv(h.min) : 0;
+    return (min + (max - min) * s) * pv(h.eff);
   }
 }
 
@@ -93,6 +103,64 @@ export class Pot {
     this.evap = evap;
     this.T = T;
     this.foodQ = 0;
+  }
+}
+
+/** Ovens we have specs for. rate names a params.js warm-up rate (null: generic oven_heat_rate). */
+export const OVENS = {
+  // wide enough for any domestic oven (assumed)
+  generic: { minT: 30, maxT: 290, steam: true, modes: {
+    conventional: { fan: false, rate: null }, fan: { fan: true, rate: null } } },
+  // Bosch HBA63S451A (Serie 6 built-in). No spec sheet found: generic warm-up rate; 30–275 °C is
+  // the usual Serie 6 range, assumed.
+  // Its thermostat switches the element on and off, so the oven swings around the set point.
+  bosch_hba63s451a: { minT: 30, maxT: 275, steam: false, cycles: true, modes: {
+    conventional: { fan: false, rate: null }, hotair_3d: { fan: true, rate: null } } },
+  // Anova Precision Oven 2.0: 25–250 °C, steam 0–100 %, rear fan always runs (Anova manual).
+  // It holds the set temperature without overshoot (RTINGS), so it is modelled as steady.
+  anova_apo2: { minT: 25, maxT: 250, steam: true, modes: {
+    bake: { fan: true, rate: 'apo2_rate_bake' }, convection: { fan: true, rate: 'apo2_rate_rear' },
+    air_fry: { fan: true, rate: 'apo2_rate_airfry' } } },
+};
+
+/** An oven: air and walls warm towards the set temperature at a steady rate (or start there,
+ *  preheated), then hold it or, with an on/off thermostat, swing around it. A fan stirs the air.
+ *  humidity (0–1) is the steam share of the oven air by mass, capped at saturation below 100 °C.
+ *  Not drawn yet: pieces go in with world.place(p, 'oven'). */
+export class Oven {
+  constructor() { this.kind = 'oven'; this.on = false; this.setT = 0; this.fan = false; this.humidity = 0; this.T = pv('Tamb'); }
+  /** opts.model and opts.mode pick a row of OVENS, which sets fan, warm-up rate and limits;
+   *  explicit fan/rate options override it. */
+  start(setT, { preheated = false, fan, humidity = 0, rate, model = 'generic', mode = fan ? 'fan' : 'conventional' } = {}) {
+    const spec = OVENS[model]?.modes[mode];
+    if (!spec) throw new Error(`no oven mode ${model}/${mode}`);
+    const lim = OVENS[model];
+    if (humidity > 0 && !lim.steam) throw new Error(`${model} has no steam`);
+    this.on = true; this.model = model; this.mode = mode;
+    this.fan = fan ?? spec.fan; this.rate = rate ?? (spec.rate ? pv(spec.rate) : null);
+    this.humidity = humidity; this.setT = Math.min(lim.maxT, Math.max(lim.minT, setT));
+    this.cycles = !!lim.cycles; this.heating = true;
+    if (preheated) this.T = this.setT;
+  }
+  stop() { this.on = false; }
+  level() { return 0; }
+  /** Vapour mass fraction of the oven air, given the room air's. The Anova's steam setting is
+   *  relative humidity at or below 100 °C (its manual); above that it is steam output with the
+   *  humidity unmeasured, so it is then taken as the steam mass fraction, an upper bound. */
+  airW(wRoom) {
+    if (this.model === 'anova_apo2' && this.T <= 100) return Math.max(wRoom, wair(this.T, this.humidity));
+    return Math.max(wRoom, Math.min(this.humidity, wsat(Math.min(this.T, 100))));
+  }
+  step(dt, Tamb) {
+    // switched off, it is opened to the room (cooling down with the door shut is not modelled)
+    if (!this.on) { this.T = Tamb; return; }
+    const r = this.rate ?? pv('oven_heat_rate');
+    if (!this.cycles) { this.T = Math.min(this.setT, this.T + r * dt); return; }
+    // on/off thermostat: the element heats past the set point by the swing, switches off, and the
+    // oven cools to the swing below it; the cooling rate makes one cycle last the sourced period
+    const A = pv('oven_swing'), cool = (2 * A) / Math.max(1, pv('oven_cycle_period') - (2 * A) / r);
+    if (this.heating) { this.T += r * dt; if (this.T >= this.setT + A) this.heating = false; }
+    else { this.T -= cool * dt; if (this.T <= this.setT - A) this.heating = true; }
   }
 }
 

@@ -39,6 +39,15 @@ A realistic 3D food preparation simulator in the browser. Heat really moves thro
 - Two-slot toaster with a shade dial (sets the timer) and a lever: the elements glow, the bread browns on both faces, then pops up.
 - White bread, croissant, glazed donut, chocolate-chip cookie (the chips melt in place), a layer cake (sponge, jam, buttercream) and a cheesecake to slice and plate.
 
+## Phase 2e: oven and food sizes (simulation only)
+
+- An oven that warms from cold at a domestic oven's rate (350 °F in about 13 minutes) or starts preheated, with still air or a fan, and any steam level from dry to 100 %. Below the dew point steam condenses onto the food, giving up its latent heat and wetting the surface, so steam cooks faster and keeps the surface pale; once the surface passes the dew point it dries and can brown.
+- Oven profiles (`OVENS`): a generic oven, a Bosch HBA63S451A (conventional, 3D hot air; an on/off thermostat swinging ±14 °C over an ≈8 min cycle, per ThermoWorks) and an Anova Precision Oven 2.0 (bake, convection, air fry; warm-up rates from RTINGS; holds its temperature; steam % is relative humidity at or below 100 °C, per its manual). Oven air convection uses measured domestic-oven coefficients (6 W/m²K still, 16 fan).
+- Hob profiles (`HOBS`): gas, and a Miele KM 7678 FL induction hob (2.6 kW per area, 3.65 kW TwinBooster, 84 % to the pan). `new World({ hob: 'miele_km7678fl' })`; `burner.boost = true` for TwinBooster.
+- Doneness from the outside in: every cell remembers the hottest it has been, so `piece.donenessProfile()` gives the share of the piece on each rung of its doneness ladder (and how deep the layer beyond each rung is), and `piece.waterKept(depth)` the water left near the surface. Salmon's ladder follows America's Test Kitchen's tasting (medium-rare 120–125 °F is best; past 145 °F it dries; `piece.bestRung()`). Taking a fillet to medium-rare at its centre in a 220 °C fan oven leaves 32 % of it past 145 °F; at 120 °C, 4 %.
+- Any food at a recipe's size: `world.add(food, { mass, thickness })` stretches its shape to the given thickness and scales it across to the given weight, keeping its grid resolution.
+- Not in the 3D kitchen yet: put food in with `world.place(piece, 'oven')` and `world.oven.start(°C, { preheated, model, mode, humidity })`.
+
 ## The science
 
 Every number is in [SOURCES.md](SOURCES.md) (also in the app under **Sources**), tagged as sourced, calibrated or constant. Tests in `js/test/tests.js` check the simulator against exact heat-conduction solutions and against the sourced behaviours (Williams' boiled egg, egg proteins at 64 °C, surfaces held below boiling while wet, pectin kinetics, USDA holds, steak doneness and cooking loss).
